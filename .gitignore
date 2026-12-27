@@ -1,0 +1,29 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+
+# Python environments and generated files
+.venv/
+.venv-gpu/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Local datasets, weights, evidence and logs
+/data/
+/models/
+/storage/
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db

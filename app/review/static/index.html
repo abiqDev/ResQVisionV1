@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video Review | ResQVision</title>
+  <link rel="stylesheet" href="/review/static/review.css">
+  <script src="/review/static/review.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/review" aria-label="ResQVision video review">
+      <span class="brand-mark" aria-hidden="true">RQ</span>
+      <span>ResQ<span class="brand-accent">Vision</span></span>
+    </a>
+    <nav aria-label="Workspace"><a class="nav-current" href="/review" aria-current="page">Video review</a><a href="/docs">API docs</a></nav>
+    <span class="local-status"><span class="status-dot"></span> Local preview</span>
+  </header>
+
+  <main class="workspace">
+    <div class="page-heading">
+      <div><h1>Video analysis</h1><p>Review road-user detections and accident verification in recorded footage.</p></div>
+      <span class="model-label" id="model-label">YOLO11 · ByteTrack</span>
+    </div>
+
+    <section class="source-bar" aria-label="Recording selection">
+      <div class="source-select"><label for="samples">Example recording</label><select id="samples"><option value="">Select an example</option></select></div>
+      <div class="source-select"><label for="model-profile">Models</label><select id="model-profile"><option value="focused" selected>GPU-trained detailed models (default)</option><option value="focused-standard">GPU-trained standard verifier</option><option value="focused-fusion" disabled hidden>GPU visual + motion verifier (experimental)</option><option value="current">Original dashboard models</option></select></div>
+      <span class="source-divider" aria-hidden="true"></span>
+      <div class="file-label"><span class="field-label">Your recording</span><strong id="source-name">Choose a video</strong></div>
+      <input type="file" id="video-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+      <button class="secondary" id="open-file" type="button">Open video</button>
+      <button class="primary" id="analyze" type="button" disabled>Analyze recording</button>
+    </section>
+
+    <div id="message" class="message" role="status" aria-live="polite"><span class="message-dot"></span><span>Choose a recording to begin analysis.</span></div>
+
+    <section class="metrics" aria-label="Analysis summary">
+      <div><span>Tracking coverage</span><strong id="total-frames">—</strong><small id="coverage-detail">Frames with road-user tracks</small></div>
+      <div><span>Unique road-user tracks</span><strong id="total-tracks">—</strong><small>Across the recording</small></div>
+      <div><span>Candidate windows</span><strong id="total-candidates" class="amber">—</strong><small>Above detection threshold</small></div>
+      <div><span>Verified events</span><strong id="total-events" class="red">—</strong><small>Confirmed by the model</small></div>
+    </section>
+
+    <div class="review-grid">
+      <div class="primary-column">
+        <section class="card player-card" aria-label="Analyzed video playback">
+          <div class="card-heading"><div><h2 id="recording-title">Recording preview</h2><span id="recording-detail" class="muted">Select a recording</span></div><div class="overlay-controls"><label class="track-limit-label" for="track-limit">Track display <select id="track-limit"><option value="6" selected>Focused · 6</option><option value="3">Minimal · 3</option><option value="all">All tracks</option></select></label><label class="toggle"><input type="checkbox" id="boxes" checked><span>Track boxes</span></label><label class="toggle"><input type="checkbox" id="trails"><span>Motion trails</span></label></div></div>
+          <div class="video-stage" id="stage">
+            <video id="video" preload="metadata" playsinline aria-label="Road traffic recording"></video>
+            <canvas id="overlay" aria-hidden="true"></canvas>
+            <div class="empty-player" id="empty-player"><span class="video-symbol" aria-hidden="true"></span><p>Open a recording to preview the footage</p></div>
+            <div id="stage-state" class="stage-state" hidden></div>
+          </div>
+          <div class="transport">
+            <button id="play" class="play-button" type="button" aria-label="Play video" disabled><span class="play-glyph" aria-hidden="true"></span></button>
+            <span id="timecode" class="timecode">00:00 / 00:00</span>
+            <div class="seek-wrap"><label class="sr-only" for="seek">Seek video</label><input id="seek" type="range" min="0" max="1" step="0.01" value="0" disabled><div id="markers" class="markers" aria-hidden="true"></div></div>
+            <label class="sr-only" for="rate">Playback speed</label><select id="rate" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+            <button class="icon-button" id="fullscreen" type="button" aria-label="Full screen" disabled><span class="fullscreen-glyph" aria-hidden="true"></span></button>
+          </div>
+          <div class="player-legend"><span><i class="dot track-dot"></i> Road-user track</span><span><i class="dot candidate-dot"></i> Candidate window</span><span><i class="dot event-dot"></i> Verified event</span><span id="tracking-detail" class="tracking-detail" hidden></span></div>
+        </section>
+
+        <section class="card timeline-card">
+          <div class="card-heading"><div><h2>Detection &amp; verification timeline</h2><span class="muted">Verifier input at 5 observations per second.</span></div></div>
+          <div class="chart" id="chart-container"><canvas id="timeline" aria-label="Model scores over the video timeline" role="img"></canvas><p id="chart-empty">Run analysis to populate the score timeline.</p></div>
+          <div class="chart-legend"><span><i class="line-key candidate-line"></i> Candidate score</span><span><i class="line-key confirmation-line"></i> Verification score</span><span id="image-legend" hidden><i class="line-key image-line"></i> Image evidence</span><span><i class="line-key threshold-line"></i> Thresholds</span></div>
+        </section>
+      </div>
+
+      <aside class="secondary-column" aria-label="Verification details">
+        <section class="card score-card">
+          <div class="card-heading"><h2>At playhead</h2><span class="time-pill" id="playhead-time">00:00.0</span></div>
+          <div class="score-content">
+            <div class="score-label"><span>Accident candidate</span><strong id="candidate-value">—</strong></div>
+            <div class="score-meter" aria-hidden="true"><div id="candidate-fill" class="score-fill amber-fill"></div><i id="candidate-threshold"></i></div>
+            <p id="candidate-caption" class="muted score-caption">Detection threshold</p>
+            <div class="score-label"><span>Incident verification</span><strong id="verification-value">—</strong></div>
+            <div class="score-meter" aria-hidden="true"><div id="verification-fill" class="score-fill teal-fill"></div><i id="verification-threshold"></i></div>
+            <p id="verification-caption" class="muted score-caption">Follow-up evidence threshold</p>
+            <div id="image-score-panel" hidden>
+              <div class="score-label"><span>Image evidence</span><strong id="image-value">—</strong></div>
+              <div class="score-meter" aria-hidden="true"><div id="image-fill" class="score-fill image-fill"></div></div>
+              <p id="image-caption" class="muted score-caption">Frame-level accident classifier</p>
+            </div>
+            <div class="decision" id="decision"><span class="decision-dot"></span><span id="decision-text">Awaiting analysis</span></div>
+          </div>
+        </section>
+
+        <section class="card events-card">
+          <div class="card-heading"><h2>Verified events</h2><span id="event-count" class="count-pill">0</span></div>
+          <div id="event-list" class="event-list"><p class="empty-list">Confirmed events will appear here.</p></div>
+          <div id="contact-panel" class="contact-panel" hidden><h3>Close-contact evidence</h3><div id="contact-list"></div></div>
+        </section>
+
+        <section class="card tracks-card">
+          <div class="card-heading"><h2>Visible tracks</h2><span id="visible-count" class="count-pill" title="Displayed / detected tracks">0</span></div>
+          <div id="vehicle-type-summary" class="type-summary" hidden>
+            <p>Unique vehicle tracks by final type</p>
+            <div id="vehicle-type-counts" class="type-counts"></div>
+          </div>
+          <div id="tracks-list" class="tracks-list"><p class="empty-list">Track details appear during playback.</p></div>
+        </section>
+      </aside>
+    </div>
+    <footer>Experimental video review · Model-confirmed events are for project evaluation.</footer>
+  </main>
+</body>
+</html>

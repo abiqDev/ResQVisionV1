@@ -1,0 +1,4 @@
+-r requirements.txt
+opencv-python==4.13.0.92
+ultralytics==8.4.210
+lap==0.5.14
