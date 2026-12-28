@@ -25,7 +25,7 @@
 
     <section class="source-bar" aria-label="Recording selection">
       <div class="source-select"><label for="samples">Example recording</label><select id="samples"><option value="">Select an example</option></select></div>
-      <div class="source-select"><label for="model-profile">Models</label><select id="model-profile"><option value="focused" selected>GPU-trained detailed models (default)</option><option value="focused-standard">GPU-trained standard verifier</option><option value="focused-fusion" disabled hidden>GPU visual + motion verifier (experimental)</option><option value="current">Original dashboard models</option></select></div>
+      <div class="source-select"><label for="model-profile">Models</label><select id="model-profile"><option value="latest" selected>Latest Model</option><option value="focused">GPU-trained detailed models</option><option value="focused-standard">GPU-trained standard verifier</option><option value="focused-fusion" disabled hidden>GPU visual + motion verifier (experimental)</option><option value="current">Original dashboard models</option></select></div>
       <span class="source-divider" aria-hidden="true"></span>
       <div class="file-label"><span class="field-label">Your recording</span><strong id="source-name">Choose a video</strong></div>
       <input type="file" id="video-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>

@@ -2,11 +2,13 @@ import logging
 import tempfile
 from pathlib import Path
 from threading import Lock
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
+
+from app.review.models import (DEFAULT_MODEL_PROFILE, EXPERIMENTAL_FUSION, EXPERIMENTAL_METRICS, ModelProfile,
+                               latest_model_available)
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).with_name("static")
@@ -34,8 +36,8 @@ def review_samples():
 
 @router.get("/api/review/models")
 def review_models():
-    return {"fusion_ready": (ROOT / "models/incident-fusion-incident-focus-gpu-v1.pt").is_file()
-            and (ROOT / "data/incident-focus-gpu-v1/fusion/metrics.json").is_file()}
+    return {"default_model": DEFAULT_MODEL_PROFILE, "latest_ready": latest_model_available(ROOT),
+            "fusion_ready": (ROOT / EXPERIMENTAL_FUSION).is_file() and (ROOT / EXPERIMENTAL_METRICS).is_file()}
 
 
 def sample_path(sample_id: str) -> Path:
@@ -50,13 +52,13 @@ def sample_video(sample_id: str):
     return FileResponse(sample_path(sample_id), media_type="video/mp4")
 
 
-def _analyze(path: Path, model_profile: str = "focused") -> dict:
+def _analyze(path: Path, model_profile: ModelProfile = DEFAULT_MODEL_PROFILE) -> dict:
     if not ANALYSIS_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Another video is being analyzed. Try again shortly.")
     try:
         from app.review.analysis import analyze_recording
 
-        return analyze_recording(path, model_profile) if model_profile != "focused" else analyze_recording(path)
+        return analyze_recording(path, model_profile)
     except (ModuleNotFoundError, FileNotFoundError):
         raise HTTPException(status_code=503, detail="Install the vision dependencies and model checkpoints.") from None
     except ValueError as error:
@@ -69,12 +71,12 @@ def _analyze(path: Path, model_profile: str = "focused") -> dict:
 
 
 @router.post("/api/review/samples/{sample_id}/analyze")
-async def analyze_sample(sample_id: str, model_profile: Literal["current", "focused", "focused-standard", "focused-fusion"] = "focused"):
-    return await run_in_threadpool(_analyze, sample_path(sample_id), model_profile) if model_profile != "focused" else await run_in_threadpool(_analyze, sample_path(sample_id))
+async def analyze_sample(sample_id: str, model_profile: ModelProfile = DEFAULT_MODEL_PROFILE):
+    return await run_in_threadpool(_analyze, sample_path(sample_id), model_profile)
 
 
 @router.post("/api/review/analyze")
-async def analyze_upload(request: Request, model_profile: Literal["current", "focused", "focused-standard", "focused-fusion"] = "focused"):
+async def analyze_upload(request: Request, model_profile: ModelProfile = DEFAULT_MODEL_PROFILE):
     storage = ROOT / "storage/review"
     storage.mkdir(parents=True, exist_ok=True)
     path = None
@@ -89,7 +91,7 @@ async def analyze_upload(request: Request, model_profile: Literal["current", "fo
                 file.write(chunk)
         if size == 0:
             raise HTTPException(status_code=400, detail="Choose a video first.")
-        return await run_in_threadpool(_analyze, path, model_profile) if model_profile != "focused" else await run_in_threadpool(_analyze, path)
+        return await run_in_threadpool(_analyze, path, model_profile)
     finally:
         if path is not None:
             path.unlink(missing_ok=True)

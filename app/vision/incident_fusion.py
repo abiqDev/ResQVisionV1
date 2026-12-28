@@ -96,6 +96,16 @@ def fusion_probabilities(head: FusionHead, features: np.ndarray, mean, scale, de
     return torch.sigmoid(head((matrix - mean.to(device)) / scale.to(device))).flatten().cpu().numpy()
 
 
+def load_fusion_checkpoint(checkpoint_path: Path, root: Path):
+    """Load a fusion checkpoint and verify its original evidence files."""
+    checkpoint = torch.load(checkpoint_path, weights_only=True, map_location="cpu")
+    paths = {name: root / value["path"] for name, value in checkpoint["evidence"].items()}
+    for name, path in paths.items():
+        if sha256(path) != checkpoint["evidence"][name]["sha256"]:
+            raise ValueError(f"The fusion verifier requires its original {name} checkpoint.")
+    return checkpoint, paths
+
+
 def predict_fused(video: Path, tracking: dict, checkpoint_path: Path, root: Path, device: str = "cpu") -> Prediction:
     """Run a completed fusion checkpoint with its exact trained evidence models."""
     from ultralytics import YOLO
@@ -103,11 +113,7 @@ def predict_fused(video: Path, tracking: dict, checkpoint_path: Path, root: Path
     from app.vision.learned import AccidentClassifier, predict_windows
     from app.vision.learned_verification import IncidentVerifier, predict_confirmation
 
-    checkpoint = torch.load(checkpoint_path, weights_only=True, map_location="cpu")
-    paths = {name: root / value["path"] for name, value in checkpoint["evidence"].items()}
-    for name, path in paths.items():
-        if sha256(path) != checkpoint["evidence"][name]["sha256"]:
-            raise ValueError(f"The fusion verifier requires its original {name} checkpoint.")
+    checkpoint, paths = load_fusion_checkpoint(checkpoint_path, root)
     base_candidate = torch.load(paths["motion_candidate"], weights_only=True, map_location="cpu")
     base_verifier = torch.load(paths["motion_verifier"], weights_only=True, map_location="cpu")
     if base_candidate["tracking_image_size"] != tracking["tracking_image_size"] or base_candidate["time_basis"] != tracking["time_basis"]:

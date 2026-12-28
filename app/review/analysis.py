@@ -1,6 +1,8 @@
 from dataclasses import asdict
 from pathlib import Path
 
+from app.review.models import (DEFAULT_MODEL_PROFILE, EXPERIMENTAL_FUSION, EXPERIMENTAL_METRICS, FOCUSED_VEHICLE,
+                               LATEST_FUSION, LATEST_METRICS, ModelProfile)
 from app.review.tracking import collect_review_tracks
 from app.vision.contact_motion import ContactPolicy, camera_is_stable, confirm_contacts, contact_evidence
 from app.vision.detail_prediction import predict_detail
@@ -11,10 +13,10 @@ from app.vision.prediction import predict_video
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def analyze_recording(video: Path, model_profile: str = "focused") -> dict:
+def analyze_recording(video: Path, model_profile: ModelProfile = DEFAULT_MODEL_PROFILE) -> dict:
     weights = ROOT / "models/yolo11n.pt"
-    focused = model_profile in ("focused", "focused-standard", "focused-fusion")
-    if model_profile not in ("current", "focused", "focused-standard", "focused-fusion"):
+    focused = model_profile in ("latest", "focused", "focused-standard", "focused-fusion")
+    if not focused and model_profile != "current":
         raise ValueError("Unknown model selection.")
     device = "cpu"
     vehicle_weights = ROOT / "models/vehicle-types-v2.pt"
@@ -24,18 +26,33 @@ def analyze_recording(video: Path, model_profile: str = "focused") -> dict:
     candidate_weights = ROOT / "models/accident-event-v1.pt"
     verifier_weights = ROOT / "models/accident-verifier-v4.pt"
     image_weights = ROOT / "models/accident-image-v2.pt"
+    fusion = None
     if focused:
         import torch
 
         device = "cuda:0" if torch.cuda.is_available() else "cpu"
         tracking_weights = ROOT / "data/focused-real-gpu-v1/detector/weights/best.pt"
-        vehicle_weights = ROOT / "models/vehicle-types-car-truck-v1.pt"
+        vehicle_weights = ROOT / FOCUSED_VEHICLE
         candidate_weights = ROOT / "models/accident-event-full-focused-real-gpu-v1.pt"
         verifier_weights = ROOT / "models/accident-verifier-full-focused-real-gpu-v1.pt"
         image_weights = ROOT / "models/accident-image-focused-real-gpu-v1.pt"
-        if model_profile == "focused-fusion":
-            image_weights = ROOT / "models/accident-image-incident-focus-gpu-v1.pt"
-        for path in (tracking_weights, vehicle_weights, candidate_weights, verifier_weights, image_weights):
+        if model_profile in ("latest", "focused-fusion"):
+            from app.vision.incident_fusion import load_fusion_checkpoint
+
+            fusion_path, report = (
+                (LATEST_FUSION, LATEST_METRICS) if model_profile == "latest"
+                else (EXPERIMENTAL_FUSION, EXPERIMENTAL_METRICS)
+            )
+            fusion = ROOT / fusion_path
+            if not (ROOT / report).is_file():
+                raise FileNotFoundError("Incident fusion training is still in progress.")
+            _, evidence_paths = load_fusion_checkpoint(fusion, ROOT)
+            tracking_weights = evidence_paths["detector"]
+            image_weights = evidence_paths["image"]
+        required = (tracking_weights, vehicle_weights, image_weights)
+        if fusion is None:
+            required += (candidate_weights, verifier_weights)
+        for path in required:
             if not path.is_file():
                 raise FileNotFoundError(path)
     tracking = collect_review_tracks(video, tracking_weights, vehicle_weights, device=device,
@@ -44,14 +61,11 @@ def analyze_recording(video: Path, model_profile: str = "focused") -> dict:
                                 ContactPolicy()) if camera_is_stable(tracking["camera_motion"]) else []
     detail_candidate = ROOT / "models/accident-detail-event-v2.pt"
     detail_verifier = ROOT / "models/accident-detail-verifier-v2.pt"
-    if model_profile == "focused-fusion":
+    if fusion is not None:
         from app.vision.incident_fusion import predict_fused
 
-        fusion = ROOT / "models/incident-fusion-incident-focus-gpu-v1.pt"
-        if not (ROOT / "data/incident-focus-gpu-v1/fusion/metrics.json").is_file():
-            raise FileNotFoundError("Incident fusion training is still in progress.")
         prediction = predict_fused(video, tracking, fusion, ROOT, device)
-        verification_model = "GPU visual and motion verifier"
+        verification_model = "Latest Model" if model_profile == "latest" else "GPU visual and motion verifier"
         events = [{**asdict(event), "source": verification_model} for event in prediction.events]
     elif model_profile == "focused":
         detail_candidate = ROOT / "models/accident-detail-event-full-focused-real-gpu-v1.pt"
@@ -82,7 +96,8 @@ def analyze_recording(video: Path, model_profile: str = "focused") -> dict:
     if image_weights.is_file():
         classifier = ImageEvidenceClassifier(image_weights, device=device) if focused else ImageEvidenceClassifier(image_weights)
         image_scores = video_image_scores(video, classifier)
-        image_model = f"{'Focused ' if focused else ''}YOLO11n-cls · {classifier.image_size}px"
+        label = "Latest " if model_profile == "latest" else "Focused " if focused else ""
+        image_model = f"{label}YOLO11n-cls · {classifier.image_size}px"
     candidate = [
         {"time": round(float(time), 4), "score": round(float(score), 4)}
         for time, score in zip(prediction.times, prediction.candidate_scores, strict=True)

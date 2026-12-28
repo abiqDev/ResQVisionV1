@@ -89,7 +89,7 @@ Append `--notify` only when running a controlled notification test with a config
 
 ## Video review UI
 
-Start the local FastAPI application with the GPU environment, then open [Video review](http://127.0.0.1:8000/review). The focused GPU-trained models are selected by default. The original model profile remains available in the selector.
+Start the local FastAPI application with the GPU environment, then open [Video review](http://127.0.0.1:8000/review). **Latest Model** is selected by default and combines the validated mixed-collision incident verifier, matched visual and motion evidence, detailed tracking, and the car/truck-focused vehicle classifier. Earlier profiles remain available for comparison.
 
 ```powershell
 .\.venv-gpu\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -198,7 +198,7 @@ The focused manifest selects the four Dataset1 collision folders (`collision_wit
 
 The frame preparation step extracts annotated contact frames and pre-accident or normal frames for the image classifier. It also generates conservative road-user pseudo-labels for training videos. The vehicle classifier retains the manually labelled crop data and evaluates on independent labelled crops; the custom detector combines pseudo-labels with the existing synthetic ground-truth boxes and evaluates on separate annotated synthetic images. Pseudo-labels are experimental and may contain teacher errors. The standard temporal run processes contact-centred 10-second training windows for timestamped accidents, the first 10 seconds for normal training clips, and complete weak-label and evaluation recordings. The results for this run are stored in `data/focused-real-gpu-v1`, with new model files in `models/`. The existing checkpoints are preserved pending comparison and real-video evaluation.
 
-The video review dashboard defaults to the focused GPU detector, the completed detailed temporal verifier, and `models/vehicle-types-car-truck-v1.pt`. Start the dashboard with CUDA support from the project root using `.\.venv-gpu\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. The standard GPU verifier and original dashboard models remain selectable.
+The video review dashboard defaults to **Latest Model**, using `models/incident-fusion-mixed-annotations-v4.pt` and its exact evidence checkpoints together with `models/vehicle-types-car-truck-v1.pt`. Its held-out verification results are recorded in `data/incident-mixed-annotations-v4/metrics.json`. Start the dashboard with CUDA support from the project root using `.\.venv-gpu\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. The earlier GPU and original dashboard models remain selectable.
 
 ### Incident verification improvement with image and region annotations
 

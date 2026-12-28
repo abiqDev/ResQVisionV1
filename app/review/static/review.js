@@ -572,10 +572,18 @@ async function initialize() {
   const requestedModel = new URLSearchParams(location.search).get("model");
   try {
     const response = await fetch("/api/review/models");
-    if (response.ok && (await response.json()).fusion_ready) {
-      const option = $("model-profile").querySelector('[value="focused-fusion"]');
-      option.disabled = false;
-      option.hidden = false;
+    if (response.ok) {
+      const status = await response.json();
+      const select = $("model-profile");
+      if (status.fusion_ready) {
+        const option = select.querySelector('[value="focused-fusion"]');
+        option.disabled = false;
+        option.hidden = false;
+      }
+      if (status.latest_ready === false) {
+        select.querySelector('[value="latest"]').disabled = true;
+        if (select.value === "latest") select.value = "focused";
+      }
     }
   } catch { /* The established models are still available. */ }
   const modelOption = Array.from($("model-profile").options).find(option => option.value === requestedModel && !option.disabled);
