@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -84,7 +85,7 @@ def prepare_annotations(source, destination):
     return accepted, skipped
 
 
-def manual_examples(items, name):
+def manual_examples(items, name, category_by_path=None):
     features, labels, weights = [], [], []
     usable = []
     for item in items:
@@ -101,14 +102,23 @@ def manual_examples(items, name):
         labels.append(positive[use].astype(np.float32))
         weights.append(np.where(negative[use], 1.5, 1.0).astype(np.float32))
         usable.append({"video": item.clip.path.name, "positive_windows": int(positive.sum()), "negative_windows": int(negative.sum())})
+        if category_by_path is not None:
+            usable[-1]["category"] = category_by_path[item.clip.path]
     if not features:
         raise ValueError(f"No usable manually timed {name} examples.")
+    if category_by_path is not None:
+        # Temper the dominant collision category while retaining all of its examples.
+        counts = Counter(item["category"] for item in usable)
+        factors = [math.sqrt(len(usable) / (len(counts) * counts[item["category"]])) for item in usable]
+        normalization = sum(len(weight) * factor for weight, factor in zip(weights, factors, strict=True)) / sum(map(len, weights))
+        weights = [weight * (factor / normalization) for weight, factor in zip(weights, factors, strict=True)]
     return np.concatenate(features), np.concatenate(labels), np.concatenate(weights), usable
 
 
-def fit_head(previous, replay, manual, validation, name, device, epochs, manual_interval=16, manual_weight=0.15):
+def fit_head(previous, replay, manual, validation, name, device, epochs, manual_interval=16, manual_weight=0.15,
+             category_by_path=None):
     train_x, train_y, weights, _ = examples(replay, name)
-    new_x, new_y, new_weights, usable = manual_examples(manual, name)
+    new_x, new_y, new_weights, usable = manual_examples(manual, name, category_by_path)
     val_x, val_y, _, _ = examples(validation, name)
     mean, scale = previous["mean"].to(device), previous["scale"].to(device)
     train_x, train_y, weights, new_x, new_y, new_weights, val_x, val_y = [

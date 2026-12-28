@@ -96,32 +96,43 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous-run", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--run", type=Path, default=RUN)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--prefix-cache", type=Path)
+    parser.add_argument("--source", choices=tuple(CONFIGURATIONS), help="Visual configuration to use for partial history.")
+    parser.add_argument("--warm-start", type=Path, help="Previously trained partial-history checkpoint with matching evidence.")
+    parser.add_argument("--balance-annotations", action="store_true")
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for this experiment.")
-    if (RUN / "metrics.json").is_file():
+    if (args.run / "metrics.json").is_file():
         raise FileExistsError("Early-history verification training is already complete.")
     torch.set_num_threads(4)
     torch.manual_seed(307895)
-    RUN.mkdir(parents=True, exist_ok=True)
+    args.run.mkdir(parents=True, exist_ok=True)
     prior_report = json.loads((args.previous_run / "metrics.json").read_text(encoding="utf-8"))
-    source = prior_report["selected_configuration"]
-    previous_path = args.previous_run / source / "best.pt"
+    source = args.source or prior_report["selected_configuration"]
+    reference_path = args.previous_run / source / "best.pt"
+    previous_path = args.warm_start or reference_path
     previous = torch.load(previous_path, weights_only=True, map_location="cpu")
+    if args.warm_start:
+        reference = torch.load(reference_path, weights_only=True, map_location="cpu")
+        if not previous.get("include_partial_history") or previous["evidence"] != reference["evidence"]:
+            raise ValueError("The partial-history warm-start checkpoint must match the requested visual evidence.")
     paths = {name: Path(value["path"]) for name, value in previous["evidence"].items()}
     for name, path in paths.items():
         if sha256(path) != previous["evidence"][name]["sha256"]:
             raise ValueError(f"Checkpoint mismatch for {name}")
     manifest = args.previous_run / "manifest.csv"
     original = {Path(row["path"]).resolve(): row for row in read_rows(BASE_MANIFEST)}
-    annotated = {Path(row["path"]).resolve() for row in read_rows(manifest) if row["split"] == "train" and row["label"] == "accident"
+    annotated = {Path(row["path"]).resolve(): row["category"] for row in read_rows(manifest) if row["split"] == "train" and row["label"] == "accident"
                  and original[Path(row["path"]).resolve()]["label"] == "weak_accident"}
     heldout = {Path(row["path"]).resolve(): float(row["accident_seconds"]) for row in read_rows(args.previous_run / "annotations.csv")
                if row["accident_seconds"].strip() and original.get(Path(row["path"]).resolve(), {}).get("split") in ("validation", "test")}
     print(f"Expanding temporal history for {len(annotated)} annotated training clips using {source} evidence.", flush=True)
     clips = load_clips(manifest, paths["detector"], 1280, MOTION_CACHE, "cuda:0", True, True)
     items, candidate, verifier, hashes = collect(clips, paths, CONFIGURATIONS[source][1], "cuda:0")
-    evidence = expand_evidence(items, paths, hashes, candidate, verifier, RUN / "prefix-cache")
+    evidence = expand_evidence(items, paths, hashes, candidate, verifier, args.prefix_cache or args.run / "prefix-cache")
     del items
     manual = [item for item in evidence if item.clip.path in annotated and not item.clip.weak_accident]
     replay = [item for item in evidence if item.clip.split == "train" and item.clip.path not in annotated]
@@ -134,7 +145,8 @@ def main():
     report = {"source_model": str(previous_path), "used_training_clips": len(manual), "heads": {}, "splits": {}}
     for name in ("candidate", "verifier"):
         tuned[name], history, epoch, examples = fit_head(previous[name], replay, manual, validation, name, "cuda:0", args.epochs,
-                                                        manual_interval=8, manual_weight=0.2)
+                                                        manual_interval=8, manual_weight=0.2,
+                                                        category_by_path=annotated if args.balance_annotations else None)
         report["heads"][name] = {"best_epoch": epoch, "history": history, "manual_examples": examples}
     selected, sources, checked = calibrate_heads(validation, candidate, previous, tuned)
     selected["include_partial_history"] = True
@@ -146,14 +158,17 @@ def main():
     for split, part in parts.items():
         report["splits"][split] = {"previous": prior_report["configurations"][source]["splits"][split]["selected"],
                                  "partial_history": score_set(part, *predictions(selected, part), candidate, selected["policy"])}
+        if args.warm_start:
+            report["splits"][split]["warm_start"] = score_set(part, *predictions(previous, part), candidate, previous["policy"])
     report["annotated_holdout"] = holdout_diagnostics(previous, selected, evidence, heldout)
     for split, result in report["annotated_holdout"].items():
         result["previous"] = prior_report["configurations"][source]["annotated_holdout"][split]["selected"]
-    report["checkpoint"] = str(OUTPUT)
-    temporary = OUTPUT.with_suffix(".tmp")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    report["checkpoint"] = str(args.output)
+    temporary = args.output.with_suffix(".tmp")
     torch.save(selected, temporary)
-    temporary.replace(OUTPUT)
-    (RUN / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    temporary.replace(args.output)
+    (args.run / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({"validation_improved": report["validation_improved"], "splits": report["splits"]}, indent=2), flush=True)
 
 

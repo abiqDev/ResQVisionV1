@@ -75,7 +75,7 @@ def holdout_diagnostics(previous, selected, evidence, heldout):
 
 
 def train_branch(name, checkpoint_path, visual_cache, clips, annotated, heldout, epochs, run=RUN,
-                 include_annotated_validation=False):
+                 include_annotated_validation=False, balance_annotations=False):
     folder = run / name
     folder.mkdir(parents=True, exist_ok=True)
     model_path = folder / "best.pt"
@@ -100,11 +100,12 @@ def train_branch(name, checkpoint_path, visual_cache, clips, annotated, heldout,
         validation.extend(replace(item, clip=replace(item.clip, accident=heldout[item.clip.path], weak_accident=False))
                           for item in evidence if item.clip.split == "validation" and item.clip.weak_accident and item.clip.path in heldout)
     torch.manual_seed(307895)
+    categories = {path: item["category"] for path, item in annotated.items()} if balance_annotations else None
     tuned = {"evidence": previous["evidence"]}
     report = {"source_model": str(checkpoint_path), "used_training_clips": len(manual), "heads": {}, "splits": {}}
     for head in ("candidate", "verifier"):
         tuned[head], history, best_epoch, examples = fit_head(previous[head], replay, manual, validation, head, "cuda:0", epochs,
-                                                              manual_interval=8, manual_weight=0.2)
+                                                              manual_interval=8, manual_weight=0.2, category_by_path=categories)
         report["heads"][head] = {"best_epoch": best_epoch, "history": history, "manual_examples": examples}
     selected, sources, checked = calibrate_heads(validation, candidate, previous, tuned)
     report.update({"policy": selected["policy"], "candidate_source": sources[0], "verifier_source": sources[1], "policies_checked": checked})
@@ -130,6 +131,7 @@ def main():
     parser.add_argument("--output", type=Path, default=FINAL)
     parser.add_argument("--previous-run", type=Path, help="Warm-start each visual configuration from an earlier annotation experiment.")
     parser.add_argument("--include-annotated-validation", action="store_true")
+    parser.add_argument("--balance-annotations", action="store_true")
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for this experiment.")
@@ -158,7 +160,7 @@ def main():
     reports = {}
     for name, (checkpoint, cache) in configurations.items():
         reports[name] = train_branch(name, checkpoint, cache, clips, annotated, heldout, args.epochs, args.run,
-                                     args.include_annotated_validation)
+                                     args.include_annotated_validation, args.balance_annotations)
         torch.cuda.empty_cache()
     winner = max(reports, key=lambda name: policy_rank(reports[name].get("selection_validation", reports[name]["splits"]["validation"]["selected"])))
     final = reports[winner]
