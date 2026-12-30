@@ -17,8 +17,8 @@ from training.prepare_incident_focus import image_id
 RUN = Path("data/latest-manual-regions-v1")
 PREVIOUS = Path("data/incident-focus-corpus-v1")
 REAL = Path("data/real-accident-regions-v1")
-DATASET4 = Path.home() / "Downloads/dataset4/data/valid/images"
-DATASET3 = Path.home() / "Downloads/dataset3/data/val/Accident"
+DATASET4 = Path.home() / "Downloads/dataset4/data"
+DATASET3 = Path.home() / "Downloads/dataset3/data"
 
 
 def digest(path):
@@ -82,17 +82,21 @@ def extract_boxes(marked, clean, reviewed_freehand=False):
     return boxes, offset, error
 
 
-def recover_annotations():
+def recover_annotations(include_training_folders=False):
     clean4 = PREVIOUS / "regions/images"
     clean3 = PREVIOUS / "dataset3-clean"
+    clean4_index = {path.stem: path for path in clean4.glob("*/*.jpg")}
     source_rows = {Path(row["source"]): row for row in rows(clean3 / "manifest.csv")}
+    snapshot_time = (PREVIOUS / "preparation.json").stat().st_mtime
+    folders = [("dataset4", DATASET4 / "valid/images"), ("dataset3", DATASET3 / "val/Accident")]
+    if include_training_folders:
+        folders.extend((("dataset4", DATASET4 / "train/images"), ("dataset3", DATASET3 / "train/Accident")))
     recovered, unresolved = [], []
-    for source, folder in (("dataset4", DATASET4), ("dataset3", DATASET3)):
+    for source, folder in folders:
         for path in sorted(folder.glob("*.jpg")):
             if source == "dataset4":
                 key = hashlib.sha256(str(path).encode()).hexdigest()[:24]
-                matches = list(clean4.glob(f"*/{key}.jpg"))
-                clean = matches[0] if matches else None
+                clean = clean4_index.get(key)
                 split = clean.parent.name if clean else None
                 group = str(image_id(path) // 50)
             else:
@@ -101,7 +105,8 @@ def recover_annotations():
                 split = row["split"] if row else None
                 group = row["group"] if row else None
             if clean is None or not clean.is_file():
-                unresolved.append({"path": str(path), "reason": "Clean original unavailable"})
+                if path.stat().st_mtime > snapshot_time:
+                    unresolved.append({"path": str(path), "reason": "Clean original unavailable for a recently modified image"})
                 continue
             checksum = digest(clean)
             if digest(path) == checksum:
@@ -143,11 +148,11 @@ def quarantine_holdout_duplicates(records):
             item["reserved_reason"] = f"Possible held-out duplicate: {match}" if match is not None else "Exact held-out duplicate"
 
 
-def prepare(destination=RUN / "manual"):
+def prepare(destination=RUN / "manual", include_training_folders=False):
     metadata = destination / "annotations.json"
     if metadata.is_file():
         return json.loads(metadata.read_text(encoding="utf-8"))
-    records, unresolved = recover_annotations()
+    records, unresolved = recover_annotations(include_training_folders)
     if not records:
         raise ValueError("No user-drawn accident-region annotations were recovered.")
     quarantine_holdout_duplicates(records)

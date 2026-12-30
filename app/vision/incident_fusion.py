@@ -24,7 +24,8 @@ class FusionHead(nn.Sequential):
         super().__init__(nn.Linear(features, 64), nn.ReLU(), nn.Dropout(0.25), nn.Linear(64, 1))
 
 
-def visual_scores(video: Path, times: np.ndarray, classifier: ImageEvidenceClassifier, region_detector, device: str, batch_size: int = 8) -> np.ndarray:
+def visual_scores(video: Path, times: np.ndarray, classifier: ImageEvidenceClassifier, region_detector, device: str,
+                  batch_size: int = 8, auxiliary_region_detector=None) -> np.ndarray:
     """Score the exact presentation times of the cached motion windows."""
     capture = cv2.VideoCapture(str(video))
     pending, scores = [], []
@@ -34,12 +35,16 @@ def visual_scores(video: Path, times: np.ndarray, classifier: ImageEvidenceClass
         if not pending:
             return
         image_probability = classifier.predict(pending)
-        # Follow the detector's trained image size, including high-resolution
-        # real-camera refinements. The checkpoint hash identifies cached scores.
-        image_size = region_detector.overrides.get("imgsz", 640)
-        results = region_detector.predict(pending, imgsz=image_size, device=device, conf=0.01, max_det=20, verbose=False)
-        scores.extend((probability, float(result.boxes.conf.max()) if len(result.boxes) else 0.0)
-                      for probability, result in zip(image_probability, results, strict=True))
+        detectors = [region_detector]
+        if auxiliary_region_detector is not None:
+            detectors.append(auxiliary_region_detector)
+        confidence_columns = []
+        for detector in detectors:
+            # Use each checkpoint's trained input resolution.
+            image_size = detector.overrides.get("imgsz", 640)
+            results = detector.predict(pending, imgsz=image_size, device=device, conf=0.01, max_det=20, verbose=False)
+            confidence_columns.append([float(result.boxes.conf.max()) if len(result.boxes) else 0.0 for result in results])
+        scores.extend(zip(image_probability, *confidence_columns, strict=True))
         pending.clear()
 
     try:
@@ -63,7 +68,8 @@ def visual_scores(video: Path, times: np.ndarray, classifier: ImageEvidenceClass
         flush()
     finally:
         capture.release()
-    result = np.asarray(scores, dtype=np.float32).reshape(-1, 2)
+    columns = 3 if auxiliary_region_detector is not None else 2
+    result = np.asarray(scores, dtype=np.float32).reshape(-1, columns)
     if len(result) != len(times):
         raise ValueError("The video ended before all visual evidence was decoded.")
     return result
@@ -78,7 +84,7 @@ def build_fusion_features(windows: np.ndarray, motion: np.ndarray, confirmation:
     candidate = np.column_stack((windows.reshape(len(windows), -1), motion, visual, past)).astype(np.float32)
     count = len(confirmation)
     if count == 0:
-        return candidate, np.empty((0, confirmation_features(windows).shape[1] + 12), dtype=np.float32)
+        return candidate, np.empty((0, confirmation_features(windows).shape[1] + 2 + 5 * visual.shape[1]), dtype=np.float32)
     future = np.asarray([np.concatenate((visual[index:index + FOLLOW_UP_STEPS + 1].mean(axis=0),
                                         visual[index:index + FOLLOW_UP_STEPS + 1].max(axis=0)))
                          for index in range(count)], dtype=np.float32)
@@ -125,7 +131,9 @@ def predict_fused(video: Path, tracking: dict, checkpoint_path: Path, root: Path
     times, windows = detailed_windows(video, tracking, include_partial_history=checkpoint.get("include_partial_history", False))
     motion = predict_windows(candidate_model, windows, base_candidate["mean"], base_candidate["scale"])
     confirmation = predict_confirmation(verifier_model, confirmation_features(windows), base_verifier["mean"], base_verifier["scale"])
-    visual = visual_scores(video, times, ImageEvidenceClassifier(paths["image"], device), YOLO(str(paths["regions"])), device)
+    auxiliary = YOLO(str(paths["auxiliary_regions"])) if "auxiliary_regions" in paths else None
+    visual = visual_scores(video, times, ImageEvidenceClassifier(paths["image"], device), YOLO(str(paths["regions"])), device,
+                           auxiliary_region_detector=auxiliary)
     candidate_features, verification_features = build_fusion_features(windows, motion, confirmation, visual)
     heads = []
     for name, features in (("candidate", candidate_features), ("verifier", verification_features)):

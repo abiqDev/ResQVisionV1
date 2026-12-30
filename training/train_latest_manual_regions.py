@@ -23,12 +23,12 @@ HIGH_RES = Path("data/video-refinement-v2/regions/images/train")
 OUTPUT = Path("models/incident-fusion-manual-regions-v1.pt")
 
 
-def build_training_corpus(annotations, repeats):
-    folder = RUN / "corpus"
-    report_path = RUN / "training-corpus.json"
+def build_training_corpus(annotations, repeats, run=RUN, full_real_replay=False):
+    folder = run / "corpus"
+    report_path = run / "training-corpus.json"
     if report_path.is_file():
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        if report["manual_repeats"] != repeats:
+        if report["manual_repeats"] != repeats or report.get("full_real_replay", False) != full_real_replay:
             raise ValueError("The existing training corpus uses a different manual sampling weight.")
         return report
     images, labels = folder / "images/train", folder / "labels/train"
@@ -53,18 +53,20 @@ def build_training_corpus(annotations, repeats):
     # backgrounds. Repeated clean manual images give their corrected boxes
     # more weight while Ultralytics supplies geometric/appearance augmentation.
     rng = random.Random(307895)
-    normal = rng.sample(normal, min(len(normal), len(positive)))
+    if not full_real_replay:
+        normal = rng.sample(normal, min(len(normal), len(positive)))
     for image, annotation in positive + normal:
         add(image, annotation, f"real_{image.stem}")
     for item in manual:
         image = Path(item["image"])
-        label = RUN / "manual/labels/train" / f"{image.stem}.txt"
+        label = run / "manual/labels/train" / f"{image.stem}.txt"
         for repeat in range(repeats):
             add(image, label, f"manual_{image.stem}_{repeat:02d}")
     config = {"path": folder.resolve().as_posix(), "train": "images/train", "val": (REAL / "images/val").resolve().as_posix(),
               "test": (REAL / "images/test").resolve().as_posix(), "names": ["accident"]}
     (folder / "dataset.yaml").write_text(json.dumps(config, indent=2), encoding="utf-8")
-    report = {"unique_manual_training_images": len(manual), "manual_repeats": repeats, "weighted_manual_images": len(manual)*repeats,
+    report = {"unique_manual_training_images": len(manual), "manual_repeats": repeats, "full_real_replay": full_real_replay,
+              "weighted_manual_images": len(manual)*repeats,
               "real_accident_replay_images": len(positive), "real_background_replay_images": len(normal),
               "total_training_images": len(positive)+len(normal)+len(manual)*repeats}
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -72,28 +74,28 @@ def build_training_corpus(annotations, repeats):
     return report
 
 
-def region_training(start, image_size, epochs):
-    report_path = RUN / "region-metrics.json"
+def region_training(start, image_size, epochs, run=RUN):
+    report_path = run / "region-metrics.json"
     if report_path.is_file():
         return json.loads(report_path.read_text(encoding="utf-8"))
     settings.update({"sync": False})
-    config = RUN / "corpus/dataset.yaml"
-    directory = RUN / "region-detector"
+    config = run / "corpus/dataset.yaml"
+    directory = run / "region-detector"
     best, last = directory / "weights/best.pt", directory / "weights/last.pt"
 
     def evaluate(weights, role):
         results = {}
         detector = YOLO(str(weights))
-        for source, dataset in (("real", REAL / "dataset.yaml"), ("manual", RUN / "manual/dataset.yaml")):
+        for source, dataset in (("real", REAL / "dataset.yaml"), ("manual", run / "manual/dataset.yaml")):
             for split in ("val", "test"):
-                if source == "manual" and not list((RUN / "manual/images" / split).glob("*.jpg")):
+                if source == "manual" and not list((run / "manual/images" / split).glob("*.jpg")):
                     continue
                 result = detector.val(data=str(dataset.resolve()), split=split, device=0, imgsz=image_size, batch=8, workers=0,
-                                      plots=False, project=str(RUN.resolve()), name=f"{role}-{source}-{split}", exist_ok=True)
+                                      plots=False, project=str(run.resolve()), name=f"{role}-{source}-{split}", exist_ok=True)
                 results[f"{source}/{split}"] = {key: float(value) for key, value in result.results_dict.items()}
         return results
 
-    baseline_path = RUN / "region-baseline.json"
+    baseline_path = run / "region-baseline.json"
     if baseline_path.is_file():
         before = json.loads(baseline_path.read_text(encoding="utf-8"))
     else:
@@ -107,7 +109,7 @@ def region_training(start, image_size, epochs):
     else:
         YOLO(str(start)).train(data=str(config.resolve()), device=0, epochs=epochs, imgsz=image_size, batch=8, workers=0,
                                amp=True, optimizer="AdamW", lr0=0.0004, mosaic=0.2, close_mosaic=4, scale=0.35,
-                               project=str(RUN.resolve()), name="region-detector", exist_ok=True, seed=307895, patience=6)
+                               project=str(run.resolve()), name="region-detector", exist_ok=True, seed=307895, patience=6)
     after = evaluate(best, "manual-after")
     report = {"source_checkpoint": str(start), "checkpoint": str(best), "image_size": image_size, "before": before, "after": after,
               "validation_improved": after["real/val"]["metrics/mAP50(B)"] > before["real/val"]["metrics/mAP50(B)"]}
@@ -116,11 +118,11 @@ def region_training(start, image_size, epochs):
     return report
 
 
-def retrain_verifier(latest, region_checkpoint):
-    report_path = RUN / "fusion/metrics.json"
+def retrain_verifier(latest, region_checkpoint, run=RUN, output=OUTPUT):
+    report_path = run / "fusion/metrics.json"
     if report_path.is_file():
         return json.loads(report_path.read_text(encoding="utf-8"))
-    folder = RUN / "fusion"
+    folder = run / "fusion"
     folder.mkdir(parents=True, exist_ok=True)
     snapshot = Path("data/incident-mixed-annotations-v4/annotations.csv")
     manifest = folder / "manifest.csv"
@@ -141,8 +143,8 @@ def retrain_verifier(latest, region_checkpoint):
     baseline_report = json.loads((ROOT / LATEST_METRICS).read_text(encoding="utf-8"))
     baseline = baseline_report["configurations"][baseline_report["selected_configuration"]]
     improved = policy_rank(branch["selection_validation"]) > policy_rank(baseline["selection_validation"])
-    shutil.copyfile(branch["checkpoint"], OUTPUT)
-    report = {"checkpoint": str(OUTPUT), "validation_improved": improved, "latest_model_reference": baseline["splits"],
+    shutil.copyfile(branch["checkpoint"], output)
+    report = {"checkpoint": str(output), "validation_improved": improved, "latest_model_reference": baseline["splits"],
               "selected": branch["splits"], "selection_validation": branch["selection_validation"],
               "annotated_holdout": branch["side_collision_holdout"]}
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -155,6 +157,11 @@ def main():
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--image-size", type=int, default=832)
     parser.add_argument("--manual-repeats", type=int, default=8)
+    parser.add_argument("--run", type=Path, default=RUN)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--include-training-folders", action="store_true")
+    parser.add_argument("--full-real-replay", action="store_true")
+    parser.add_argument("--auxiliary-evidence", action="store_true", help="Evaluate the refined region model alongside the existing region detector.")
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for this training run.")
@@ -163,13 +170,18 @@ def main():
     torch.set_num_threads(4)
     print(f"GPU: {torch.cuda.get_device_name(0)}", flush=True)
     latest, paths = load_fusion_checkpoint(ROOT / LATEST_FUSION, ROOT)
-    annotations = prepare()
-    build_training_corpus(annotations, args.manual_repeats)
-    report = region_training(paths["regions"], args.image_size, args.epochs)
+    annotations = prepare(args.run / "manual", args.include_training_folders)
+    build_training_corpus(annotations, args.manual_repeats, args.run, args.full_real_replay)
+    report = region_training(paths["regions"], args.image_size, args.epochs, args.run)
     torch.cuda.empty_cache()
-    if report["validation_improved"]:
+    if args.auxiliary_evidence:
+        from training.train_dual_region_fusion import train_dual_region_fusion
+
+        print("Evaluating both region detectors as complementary incident-verification evidence.", flush=True)
+        train_dual_region_fusion(latest, Path(report["checkpoint"]), args.run / "fusion", args.output)
+    elif report["validation_improved"]:
         print("Real-region validation improved; retraining the compatible incident verifier.", flush=True)
-        retrain_verifier(latest, Path(report["checkpoint"]))
+        retrain_verifier(latest, Path(report["checkpoint"]), args.run, args.output)
     print("Manual accident-region refinement finished.", flush=True)
 
 
