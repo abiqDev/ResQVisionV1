@@ -162,6 +162,7 @@ def main():
     parser.add_argument("--include-training-folders", action="store_true")
     parser.add_argument("--full-real-replay", action="store_true")
     parser.add_argument("--auxiliary-evidence", action="store_true", help="Evaluate the refined region model alongside the existing region detector.")
+    parser.add_argument("--annotations", type=Path, help="Use a saved impact-time CSV for dual-region verification training.")
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for this training run.")
@@ -175,10 +176,11 @@ def main():
     report = region_training(paths["regions"], args.image_size, args.epochs, args.run)
     torch.cuda.empty_cache()
     if args.auxiliary_evidence:
-        from training.train_dual_region_fusion import train_dual_region_fusion
+        from training.train_dual_region_fusion import TIMED_ANNOTATIONS, train_dual_region_fusion
 
         print("Evaluating both region detectors as complementary incident-verification evidence.", flush=True)
-        train_dual_region_fusion(latest, Path(report["checkpoint"]), args.run / "fusion", args.output)
+        train_dual_region_fusion(latest, Path(report["checkpoint"]), args.run / "fusion", args.output,
+                                 annotations=args.annotations or TIMED_ANNOTATIONS)
     elif report["validation_improved"]:
         print("Real-region validation improved; retraining the compatible incident verifier.", flush=True)
         retrain_verifier(latest, Path(report["checkpoint"]), args.run, args.output)

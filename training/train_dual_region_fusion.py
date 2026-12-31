@@ -70,7 +70,7 @@ def selection_validation(evidence, heldout):
     return items
 
 
-def train_dual_region_fusion(latest, region_checkpoint, run, output, epochs=15):
+def train_dual_region_fusion(latest, region_checkpoint, run, output, epochs=15, annotations=TIMED_ANNOTATIONS):
     report_path = run / "metrics.json"
     if report_path.is_file():
         return json.loads(report_path.read_text(encoding="utf-8"))
@@ -80,10 +80,10 @@ def train_dual_region_fusion(latest, region_checkpoint, run, output, epochs=15):
     torch.manual_seed(307895)
     run.mkdir(parents=True, exist_ok=True)
     manifest = run / "manifest.csv"
-    annotated, _ = prepare_annotations(TIMED_ANNOTATIONS, manifest)
+    annotated, _ = prepare_annotations(annotations, manifest)
     categories = {path: record["category"] for path, record in annotated.items()}
     original = {Path(row["path"]).resolve(): row for row in read_rows(BASE_MANIFEST)}
-    heldout = {Path(row["path"]).resolve(): float(row["accident_seconds"]) for row in read_rows(TIMED_ANNOTATIONS)
+    heldout = {Path(row["path"]).resolve(): float(row["accident_seconds"]) for row in read_rows(annotations)
                if row["accident_seconds"].strip() and original.get(Path(row["path"]).resolve(), {}).get("split") in ("validation", "test")}
     paths = {name: ROOT / value["path"] for name, value in latest["evidence"].items()}
     if "auxiliary_regions" in paths:
@@ -116,6 +116,7 @@ def train_dual_region_fusion(latest, region_checkpoint, run, output, epochs=15):
                 raise ValueError("The expanded fusion head does not preserve the original predictions.")
     tuned = {"evidence": seed["evidence"]}
     report = {"source_model": str(ROOT / LATEST_FUSION), "auxiliary_region_checkpoint": str(region_checkpoint),
+              "annotations_sha256": sha256(annotations),
               "matched_manual_training_clips": len(manual), "heads": {}, "splits": {}}
     for name in ("candidate", "verifier"):
         tuned[name], history, epoch, examples = fit_head(seed[name], replay, manual, validation, name, "cuda:0", epochs,
@@ -148,9 +149,10 @@ def main():
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--annotations", type=Path, default=TIMED_ANNOTATIONS)
     args = parser.parse_args()
     latest, _ = load_fusion_checkpoint(ROOT / LATEST_FUSION, ROOT)
-    train_dual_region_fusion(latest, args.regions, args.run, args.output, args.epochs)
+    train_dual_region_fusion(latest, args.regions, args.run, args.output, args.epochs, args.annotations)
 
 
 if __name__ == "__main__":
