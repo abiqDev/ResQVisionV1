@@ -79,7 +79,9 @@ def test_latest_profile_uses_the_exact_fusion_evidence(monkeypatch, tmp_path):
         path.touch()
     monkeypatch.setattr(analysis, "ROOT", tmp_path)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    tracking = {"frames": [], "frame_width": 640, "frame_height": 480, "camera_motion": {}}
+    tracking = {"frames": [{"time": index / 15, "tracks": [
+        {"id": 1, "confidence": 0.55}, {"id": 2, "confidence": 0.2}
+    ]} for index in range(8)], "frame_width": 640, "frame_height": 480, "camera_motion": {}}
     calls = []
 
     def load_checkpoint(weights, root):
@@ -95,6 +97,7 @@ def test_latest_profile_uses_the_exact_fusion_evidence(monkeypatch, tmp_path):
     def fuse(video, observed, checkpoint, root, device):
         calls.append("verification")
         assert observed is tracking and checkpoint == tmp_path / LATEST_FUSION and root == tmp_path
+        assert all("reliable" not in track for frame in observed["frames"] for track in frame["tracks"])
         assert device == "cuda:0"
         return SimpleNamespace(times=np.arange(5), candidate_scores=np.zeros(5), confirmation_scores=np.zeros(1),
                                candidate_threshold=0.35, confirmation_threshold=0.85, events=[])
@@ -117,3 +120,5 @@ def test_latest_profile_uses_the_exact_fusion_evidence(monkeypatch, tmp_path):
     assert result["device"] == "cuda:0"
     assert result["candidate_threshold"] == 0.35
     assert result["confirmation_threshold"] == 0.85
+    assert result["tracking_reliability"]["reliable_users"] == 1
+    assert [track["reliable"] for track in result["frames"][0]["tracks"]] == [True, False]

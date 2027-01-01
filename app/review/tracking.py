@@ -1,3 +1,4 @@
+from collections import defaultdict
 from math import floor, isfinite
 from pathlib import Path
 
@@ -12,6 +13,27 @@ from app.vision.vehicle_types import VEHICLE_TYPES, TrackTypeRefiner, VehicleTyp
 
 TRACKING_FPS = 15
 TRACKING_IMAGE_SIZE = 1280
+RELIABLE_TRACK_HITS = 8
+RELIABLE_TRACK_CONFIDENCE = 0.45
+
+
+def reliable_track_ids(frames, *, minimum_hits=RELIABLE_TRACK_HITS, minimum_confidence=RELIABLE_TRACK_CONFIDENCE, protected_ids=()):
+    """Keep identities supported by repeated measurements across a recorded clip."""
+    scores = defaultdict(list)
+    for frame in frames:
+        for track in frame["tracks"]:
+            scores[track["id"]].append(track["confidence"])
+    reliable = set(protected_ids)
+    for identity, values in scores.items():
+        if len(values) >= minimum_hits and sum(values) / len(values) >= minimum_confidence:
+            reliable.add(identity)
+    return reliable
+
+
+def reliable_review_frames(frames, *, minimum_hits=RELIABLE_TRACK_HITS, minimum_confidence=RELIABLE_TRACK_CONFIDENCE, protected_ids=()):
+    reliable = reliable_track_ids(frames, minimum_hits=minimum_hits, minimum_confidence=minimum_confidence,
+                                 protected_ids=protected_ids)
+    return [{**frame, "tracks": [track for track in frame["tracks"] if track["id"] in reliable]} for frame in frames]
 
 
 def collect_review_tracks(video: Path, weights: Path, vehicle_weights: Path | None = None, *, device: str = "cpu", tracker: DetailTracker | None = None, batch_size: int = 1, observe_stability: bool = True) -> dict:

@@ -5,6 +5,7 @@ const video = $("video"), overlay = $("overlay"), timeline = $("timeline");
 const seek = $("seek"), sampleSelect = $("samples"), fileInput = $("video-file");
 let samples = [], source = null, result = null, busy = false, objectUrl = null;
 let animation = 0, lastTracks, presentedTime = null;
+let trackEvidence = new Map();
 
 function timeLabel(seconds, fraction = false) {
   const time = Math.max(0, Number(seconds) || 0);
@@ -49,8 +50,10 @@ function latest(points, seconds) {
 function clearResult() {
   result = null;
   lastTracks = undefined;
+  trackEvidence.clear();
   for (const id of ["total-frames", "total-tracks", "total-candidates", "total-events"]) $(id).textContent = "—";
   $("coverage-detail").textContent = "Frames with road-user tracks";
+  $("track-summary-detail").textContent = "Across the recording";
   $("tracking-detail").hidden = true;
   $("contact-panel").hidden = true;
   $("contact-list").replaceChildren();
@@ -125,6 +128,7 @@ async function analyze() {
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Analysis request failed.");
     result = data;
+    trackEvidence = summarizeTrackEvidence(result.frames);
     $("total-frames").textContent = percent(result.tracking_coverage);
     $("coverage-detail").textContent = `${result.tracked_frames} of ${result.sampled_frames} sampled frames`;
     $("tracking-detail").textContent = `Tracking ${result.tracking_image_size}px · ${result.tracking_fps} fps`;
@@ -142,6 +146,9 @@ async function analyze() {
     $("image-legend").hidden = !result.image_model;
     $("image-caption").textContent = result.image_model || "Frame-level accident classifier";
     $("total-tracks").textContent = result.tracked_users;
+    if (result.tracking_reliability) {
+      $("track-summary-detail").textContent = `${result.tracking_reliability.reliable_users} reliable tracks`;
+    }
     $("total-candidates").textContent = result.candidate_windows;
     $("total-events").textContent = result.events.length;
     $("candidate-threshold").style.left = percent(result.candidate_threshold);
@@ -252,22 +259,52 @@ function drawMarkers() {
   markerArea.append(fragment);
 }
 
-function selectVisibleTracks(tracks, limit, priorityIds) {
+function summarizeTrackEvidence(frames) {
+  const evidence = new Map();
+  for (const frame of frames) {
+    for (const track of frame.tracks) {
+      const entry = evidence.get(track.id) || {count: 0, confidence: 0};
+      entry.count++;
+      entry.confidence += track.confidence;
+      evidence.set(track.id, entry);
+    }
+  }
+  return evidence;
+}
+
+function selectVisibleTracks(tracks, limit, priorityIds, retainedIds = new Set(), evidence = trackEvidence) {
   if (limit === "all") return tracks;
-  const vehicleLabels = new Set(["car", "van", "truck", "bus", "motorcycle", "motorbike"]);
+  const vehicleLabels = new Set(["car", "van", "truck", "bus", "motorcycle", "motorbike", "vehicle"]);
   const area = track => Math.max(0, track.box[2] - track.box[0]) * Math.max(0, track.box[3] - track.box[1]);
-  return tracks.filter(track => priorityIds.has(track.id) || (
-    vehicleLabels.has(track.detector_label || track.label) && track.confidence >= 0.35 &&
-    track.box[2] - track.box[0] >= 0.018 && track.box[3] - track.box[1] >= 0.025 && area(track) >= 0.0008
+  const average = track => {
+    const entry = evidence.get(track.id);
+    return entry ? entry.confidence / entry.count : track.confidence;
+  };
+  const established = track => (evidence.get(track.id)?.count || 0) >= 4 && average(track) >= 0.35;
+  const vehicle = track => vehicleLabels.has(track.detector_label || track.label);
+  const usableSize = track => track.box[2] - track.box[0] >= 0.008 && track.box[3] - track.box[1] >= 0.012;
+  const rank = track => Math.sqrt(area(track)) * (0.5 * track.confidence + 0.5 * average(track)) *
+    (retainedIds.has(track.id) ? 1.35 : 1);
+  const selected = tracks.filter(track => priorityIds.has(track.id) || (
+    track.reliable !== false &&
+    vehicle(track) &&
+    (track.confidence >= 0.35 || (established(track) && track.confidence >= 0.15)) &&
+    usableSize(track) &&
+    area(track) >= (established(track) ? 0.00015 : 0.0008)
   )).sort((a, b) => Number(priorityIds.has(b.id)) - Number(priorityIds.has(a.id)) ||
-    Math.sqrt(area(b)) * b.confidence - Math.sqrt(area(a)) * a.confidence || a.id - b.id
+    rank(b) - rank(a) || a.id - b.id
   ).slice(0, Number(limit));
+  if (selected.length) return selected;
+  // A quiet scene can contain only distant, lower-confidence but persistent vehicles.
+  return tracks.filter(track => vehicle(track) && usableSize(track) && area(track) >= 0.00015 &&
+    (evidence.get(track.id)?.count || 0) >= 8 && average(track) >= 0.30 && track.confidence >= 0.10
+  ).sort((a, b) => rank(b) - rank(a) || a.id - b.id).slice(0, Math.min(2, Number(limit)));
 }
 
 function updateTracks(sample, tracks) {
   const signature = tracks.map(track => track.id).join(",");
   if (sample === lastTracks?.sample && signature === lastTracks?.signature) return;
-  lastTracks = {sample, signature};
+  lastTracks = {sample, signature, ids: new Set(tracks.map(track => track.id))};
   const list = $("tracks-list");
   list.replaceChildren();
   const total = sample?.tracks.length || 0;
@@ -455,7 +492,9 @@ function updatePlayhead() {
   const activeIncident = incidents.filter(event => frameSeconds >= event.contact_time - 1.5 && frameSeconds <= event.verification_time + 1)
     .sort((a, b) => Math.abs(frameSeconds - a.contact_time) - Math.abs(frameSeconds - b.contact_time))[0];
   const priorityIds = new Set(activeIncident ? activeIncident.track_ids : incidents.flatMap(event => event.track_ids));
-  const visibleTracks = selectVisibleTracks(displayedSample?.tracks || [], $("track-limit").value, priorityIds);
+  const retainedIds = displayedSample && lastTracks?.sample &&
+    Math.abs(displayedSample.time - lastTracks.sample.time) <= 0.25 ? lastTracks.ids : new Set();
+  const visibleTracks = selectVisibleTracks(displayedSample?.tracks || [], $("track-limit").value, priorityIds, retainedIds);
   drawOverlay(frameIndex, frameSeconds, visibleTracks);
   updateTracks(displayedSample, visibleTracks);
   const candidate = result ? latest(result.candidate, seconds)?.score : null;

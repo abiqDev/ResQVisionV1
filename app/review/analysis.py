@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app.review.models import (DEFAULT_MODEL_PROFILE, EXPERIMENTAL_FUSION, EXPERIMENTAL_METRICS, FOCUSED_VEHICLE,
                                LATEST_FUSION, LATEST_METRICS, ModelProfile)
-from app.review.tracking import collect_review_tracks
+from app.review.tracking import RELIABLE_TRACK_CONFIDENCE, RELIABLE_TRACK_HITS, collect_review_tracks, reliable_track_ids
 from app.vision.contact_motion import ContactPolicy, camera_is_stable, confirm_contacts, contact_evidence
 from app.vision.detail_prediction import predict_detail
 from app.vision.image_evidence import ImageEvidenceClassifier, event_image_score, video_image_scores
@@ -106,8 +106,19 @@ def analyze_recording(video: Path, model_profile: ModelProfile = DEFAULT_MODEL_P
         {"time": round(float(time), 4), "score": round(float(score), 4)}
         for time, score in zip(prediction.times[FOLLOW_UP_STEPS:], prediction.confirmation_scores, strict=True)
     ]
+    reliability = None
+    if focused:
+        # The temporal verifier uses its original observations. The focused
+        # dashboard uses recording-level reliability to suppress transient IDs.
+        reliable = reliable_track_ids(tracking["frames"])
+        for frame in tracking["frames"]:
+            for track in frame["tracks"]:
+                track["reliable"] = track["id"] in reliable
+        reliability = {"minimum_hits": RELIABLE_TRACK_HITS, "minimum_mean_confidence": RELIABLE_TRACK_CONFIDENCE,
+                       "reliable_users": len(reliable)}
     return {
         **tracking,
+        "tracking_reliability": reliability,
         "model_profile": model_profile,
         "detector_model": "Focused YOLO11" if focused else "YOLO11",
         "device": device,

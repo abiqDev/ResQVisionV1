@@ -11,7 +11,7 @@ from pathlib import Path
 import lap
 import numpy as np
 
-from app.review.tracking import collect_review_tracks
+from app.review.tracking import collect_review_tracks, reliable_review_frames
 from training.prepare_synthetic_detector import CLASS_TAGS, annotation_path, partition
 
 
@@ -38,7 +38,7 @@ def identity_matches(pairs, gt_ids, predicted_ids):
     return int(sum(matrix[index, column] for index, column in enumerate(rows) if column >= 0))
 
 
-def evaluate_recording(dataset, row, weights, device):
+def evaluate_recording(dataset, row, weights, device, profiles=None):
     path = dataset / row["rgb_path"]
     annotation = annotation_path(dataset, row["annotations_path"])
     opener = gzip.open if annotation.suffix == ".gz" else open
@@ -46,6 +46,14 @@ def evaluate_recording(dataset, row, weights, device):
         frames = {item["iteration"]: item["objects"] for item in json.load(file)["base"]}
     tracking = collect_review_tracks(path, weights, device=device, batch_size=4 if device.startswith("cuda") else 1,
                                      observe_stability=False)
+    if profiles is not None:
+        return {name: score_recording(path, row, frames, tracking if policy is None else {
+            **tracking, "frames": reliable_review_frames(tracking["frames"], **policy)
+        }) for name, policy in profiles.items()}
+    return score_recording(path, row, frames, tracking)
+
+
+def score_recording(path, row, frames, tracking):
     width, height = tracking["frame_width"], tracking["frame_height"]
     offset = int(row["annotations_start_offset"])
     pairs, classified_pairs = Counter(), Counter()
@@ -103,20 +111,32 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("data/target-accuracy-audit/tracking-pilot.json"))
     parser.add_argument("--per-split", type=int, default=4)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--compare-reliability", action="store_true", help="Select a track reliability filter on validation clips and evaluate it on test clips.")
     args = parser.parse_args()
     with (args.dataset / "metadata-synthetic.csv").open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
     rng = random.Random(307895)
     report = {"method": "Clip-local global identity matching at IoU >= 0.5, sampled at the review tracking rate", "splits": {}}
+    profiles = {"baseline": None}
+    if args.compare_reliability:
+        profiles.update({f"hits-{hits}-confidence-{confidence}": {"minimum_hits": hits, "minimum_confidence": confidence}
+                         for hits in (3, 5, 8) for confidence in (0.25, 0.35, 0.45)})
     for split in ("val", "test"):
         selected = [row for row in rows if partition(row) == split]
         rng.shuffle(selected)
         used_groups, used_types, results = set(), set(), []
+        comparisons = {name: [] for name in profiles}
         for row in selected:
             group = f"{row['map']}:{row['camera_position']}"
             if group in used_groups or row["type"] in used_types:
                 continue
-            result = evaluate_recording(args.dataset, row, args.weights, args.device)
+            if args.compare_reliability:
+                evaluated = evaluate_recording(args.dataset, row, args.weights, args.device, profiles)
+                for name, score in evaluated.items():
+                    comparisons[name].append(score)
+                result = evaluated["baseline"]
+            else:
+                result = evaluate_recording(args.dataset, row, args.weights, args.device)
             results.append(result)
             used_groups.add(group)
             used_types.add(row["type"])
@@ -124,6 +144,15 @@ def main():
             if len(results) >= args.per_split:
                 break
         report["splits"][split] = {**summarize(results), "recording_results": results}
+        if args.compare_reliability:
+            report["splits"][split]["profiles"] = {name: {**summarize(scores), "recording_results": scores}
+                                                  for name, scores in comparisons.items()}
+            if split == "val":
+                winner = max(profiles, key=lambda name: summarize(comparisons[name])["idf1"])
+                report["selected_profile"] = winner
+                report["selected_policy"] = profiles[winner]
+                profiles = {name: policy for name, policy in profiles.items() if name in ("baseline", winner)}
+                print(f"Selected on validation: {winner}", flush=True)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({key: {name: value for name, value in result.items() if name != "recording_results"}
