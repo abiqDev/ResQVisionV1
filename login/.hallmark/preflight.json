@@ -1,0 +1,16 @@
+{
+  "scope": "app",
+  "palette": "app/review/static/review.css:1",
+  "reference": "login.zip, login/code.html and login/images/image_1.png",
+  "preserved": [
+    "split layout",
+    "operator credentials",
+    "highway photograph",
+    "road mark"
+  ],
+  "introduced": [
+    "teal accents",
+    "detection switch",
+    "inline validation"
+  ]
+}

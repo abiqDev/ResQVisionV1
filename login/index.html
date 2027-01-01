@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'">
+  <title>Sign in | ResQVision</title>
+  <meta name="description" content="Preview the ResQVision operator sign-in screen for road accident detection and monitoring.">
+  <link rel="stylesheet" href="login.css">
+  <script defer src="assets/gsap.min.js"></script>
+  <script defer src="assets/motion.js"></script>
+  <script defer src="login.js"></script>
+</head>
+<body>
+  <main>
+    <section class="scene" aria-label="ResQVision">
+      <div class="photo">
+        <img src="assets/highway.png" alt="Elevated view of traffic on a divided highway" width="896" height="1200">
+        <div id="detections" aria-hidden="true">
+          <span class="track left-car"><span>Car</span></span>
+          <span class="track center-car"><span>Car</span></span>
+          <span class="track truck"><span>Truck</span></span>
+        </div>
+      </div>
+      <header>
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+            <path class="corners" d="M6 20V10a4 4 0 0 1 4-4h10M44 6h10a4 4 0 0 1 4 4v10M58 44v10a4 4 0 0 1-4 4H44M20 58H10a4 4 0 0 1-4-4V44"/>
+            <path fill="currentColor" d="M29 24h6l13 26H16z"/>
+            <path class="lane" d="M32 29v19" stroke-dasharray="3 4"/>
+            <circle cx="32" cy="20" r="8"/>
+            <path class="cross" d="M32 16v8M28 20h8"/>
+          </svg>
+          <span>ResQ<span>Vision</span></span>
+        </div>
+        <button type="button" id="overlay" role="switch" aria-checked="true" aria-controls="detections" aria-label="Sample detections" hidden>
+          Detections <span class="switch" aria-hidden="true"></span>
+        </button>
+      </header>
+      <div class="caption">
+        <p class="title">Road accident detection<br>and monitoring</p>
+        <p>Review verified incidents, inspect camera footage and check emergency alerts.</p>
+      </div>
+    </section>
+
+    <section class="access" aria-labelledby="heading">
+      <div class="panel">
+        <form id="login-form" novalidate>
+          <h1 id="heading">Sign in</h1>
+          <p class="intro">Use your ResQVision operator account.</p>
+          <div class="field">
+            <label for="username">Username</label>
+            <div class="control">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21v-1.5a6 6 0 0 1 6-6h3a6 6 0 0 1 6 6V21"/></svg>
+              <input type="text" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="operator.chen" required aria-describedby="username-error">
+            </div>
+            <p id="username-error" class="error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="control">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14.5v2"/></svg>
+              <input type="password" id="password" autocomplete="current-password" required aria-describedby="password-error" placeholder="Enter password">
+              <button id="reveal" type="button" aria-label="Show password" aria-controls="password" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                  <path class="slash" d="M3 3l18 18"/>
+                </svg>
+              </button>
+            </div>
+            <p id="password-error" class="error" aria-live="polite"></p>
+          </div>
+          <button type="submit" id="submit" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M9 7l5 5-5 5M14 12H3"/></svg>
+            Sign in
+          </button>
+          <p id="feedback" role="status"></p>
+          <noscript>Enable JavaScript to try this preview.</noscript>
+        </form>
+        <p class="notice">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5.5v6q0 6.5 8 10.5 8-4 8-10.5v-6zM8.5 12l2.5 2.5 4.5-5"/></svg>
+          Authorised access only
+        </p>
+        <p class="credit">Develop by Abiq Mu'taqim</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

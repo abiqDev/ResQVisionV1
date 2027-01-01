@@ -1,0 +1,14 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "ResQVision",
+  "axes": "fog/sans/teal",
+  "imagery": "supplied highway photograph",
+  "signature": "sample detection switch",
+  "waived": [],
+  "prompt": "Standalone operator login in the testing dashboard palette with GSAP and Motion",
+  "date": "2027-01-01",
+  "mode": "build"
+ }
+]
